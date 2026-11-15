@@ -1,0 +1,46 @@
+# The prod ApplicationSet deliberately has no syncPolicy.automated block. It is
+# the declaration that production moves only when a human says so; the prod
+# AppProject adds the deny sync window and the RBAC keeps developers out.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+        revision: main
+        files:
+          - path: envs/prod/*.yaml
+  template:
+    metadata:
+      name: 'prod-{{.name}}'
+      labels:
+        environment: prod
+        pipeline: gitops-delivery
+      annotations:
+        notifications.argoproj.io/subscribe.on-sync-succeeded.mock-slack: ""
+        notifications.argoproj.io/subscribe.on-sync-failed.mock-slack: ""
+        notifications.argoproj.io/subscribe.on-health-degraded.mock-slack: ""
+    spec:
+      project: prod
+      source:
+        repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+        targetRevision: main
+        path: charts/delivery-app
+        helm:
+          valueFiles:
+            - '../../envs/prod/{{.name}}.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: delivery-prod
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=true
+      revisionHistoryLimit: 20

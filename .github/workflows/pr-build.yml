@@ -1,0 +1,99 @@
+name: pr-build
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  commit-message:
+    name: conventional commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash scripts/lint-commit-message.sh "$PR_TITLE"
+
+  app:
+    name: build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: app/go.mod
+
+      - name: go vet and go test
+        working-directory: app
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Version derivation fixtures
+        run: bash tests/test-semver.sh
+
+      - name: Commit lint fixtures
+        run: bash tests/test-commit-lint.sh
+
+      - name: Build the image (never pushed from a PR)
+        run: |
+          docker build \
+            --build-arg VERSION=0.0.0-pr \
+            --build-arg COMMIT="${GITHUB_SHA::7}" \
+            -t delivery-app:pr-${{ github.event.pull_request.number }} \
+            app
+
+  manifests:
+    name: manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.2
+
+      - name: helm lint
+        run: helm lint gitops/charts/delivery-app
+
+      - name: Render every environment
+        run: |
+          mkdir -p rendered
+          for env in dev stage prod; do
+            helm template "${env}-delivery-app" gitops/charts/delivery-app \
+              -f "gitops/envs/${env}/delivery-app.yaml" > "rendered/${env}.yaml"
+          done
+
+      - name: kubeconform
+        run: |
+          curl -sSLo kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          tar -xzf kubeconform.tar.gz kubeconform
+          ./kubeconform -strict -ignore-missing-schemas -summary rendered/*.yaml
+          ./kubeconform -strict -ignore-missing-schemas -summary \
+            infra/*.yaml gitops/bootstrap/*.yaml gitops/root-app.yaml
+
+      - name: yamllint
+        run: |
+          python -m pip install --quiet yamllint
+          yamllint -c .yamllint .
+
+      - name: Guardrail invariants
+        run: |
+          set -euo pipefail
+          ! grep -q 'automated:' gitops/bootstrap/appset-prod.yaml
+          grep -q 'manualSync: true' gitops/bootstrap/project-prod.yaml
+          ! grep -q 'secrets' infra/readonly-rbac.yaml
+          echo "guardrails intact"

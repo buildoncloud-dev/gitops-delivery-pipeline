@@ -1,0 +1,50 @@
+# One ApplicationSet per environment, driven by the git files generator: adding
+# a service to an environment means adding a values file, nothing else. The
+# generated Applications are real Application objects owned by Argo CD.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: dev
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+        revision: main
+        files:
+          - path: envs/dev/*.yaml
+  template:
+    metadata:
+      name: 'dev-{{.name}}'
+      labels:
+        environment: dev
+        pipeline: gitops-delivery
+      annotations:
+        notifications.argoproj.io/subscribe.on-sync-succeeded.mock-slack: ""
+        notifications.argoproj.io/subscribe.on-sync-failed.mock-slack: ""
+        notifications.argoproj.io/subscribe.on-health-degraded.mock-slack: ""
+    spec:
+      project: dev
+      source:
+        repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+        targetRevision: main
+        path: charts/delivery-app
+        helm:
+          valueFiles:
+            - '../../envs/dev/{{.name}}.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: delivery-dev
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ApplyOutOfSyncOnly=true
+      revisionHistoryLimit: 20

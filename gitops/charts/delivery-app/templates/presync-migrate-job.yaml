@@ -1,0 +1,41 @@
+{{- if and .Values.hooks.enabled .Values.hooks.preSync }}
+# PreSync hook: runs to completion before any wave is applied. This is where a
+# real migration would live; here it prints what it would do so the ordering is
+# observable in the Application's sync result.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "delivery-app.fullname" . }}-migrate
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "delivery-app.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "delivery-app.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "migrate: target={{ .Values.namespace.name }} release={{ .Release.Name }} version={{ .Values.image.tag }}"
+              sleep 2
+              echo "migrate: complete"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

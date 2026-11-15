@@ -1,0 +1,62 @@
+# Mock Slack receiver. Argo CD's notifications controller posts here; the
+# pipeline scripts post here as well. Events are written to a hostPath so the
+# audit trail survives pod deletion, which is the whole point of keeping them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-slack
+  namespace: gitops-system
+  labels:
+    app.kubernetes.io/name: mock-slack
+    app.kubernetes.io/part-of: gitops-delivery
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-slack
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-slack
+        app.kubernetes.io/part-of: gitops-delivery
+    spec:
+      containers:
+        - name: mock-slack
+          image: localhost:5051/gitops-demo/mock-slack:1.0.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: EVENTS_DIR
+              value: /srv/slack
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          volumeMounts:
+            - name: events
+              mountPath: /srv/slack
+      volumes:
+        - name: events
+          hostPath:
+            path: /var/local/slack
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-slack
+  namespace: gitops-system
+  labels:
+    app.kubernetes.io/name: mock-slack
+    app.kubernetes.io/part-of: gitops-delivery
+spec:
+  selector:
+    app.kubernetes.io/name: mock-slack
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

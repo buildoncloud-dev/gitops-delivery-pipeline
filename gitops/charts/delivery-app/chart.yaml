@@ -1,0 +1,6 @@
+apiVersion: v2
+name: delivery-app
+description: Reference workload deployed to every environment by the ApplicationSets.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

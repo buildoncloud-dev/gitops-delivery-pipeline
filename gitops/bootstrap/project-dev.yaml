@@ -1,0 +1,40 @@
+# AppProjects are the actual permission boundary. An Application outside the
+# project's source repository, or pointed at a namespace it does not own, is
+# rejected by the controller before anything is applied -- not by convention.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: dev
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Development environment. Automated sync with self-heal.
+  sourceRepos:
+    - git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: delivery-dev
+  # The chart renders its own Namespace object, which is cluster-scoped.
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: batch
+      kind: Job
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+  orphanedResources:
+    warn: true

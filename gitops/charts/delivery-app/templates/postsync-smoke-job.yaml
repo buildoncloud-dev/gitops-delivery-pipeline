@@ -1,0 +1,50 @@
+{{- if and .Values.hooks.enabled .Values.hooks.postSync }}
+# PostSync hook: fails the sync if the freshly deployed service does not answer.
+# A sync that reports Healthy without this only proves Kubernetes accepted the
+# objects, not that the new version serves traffic.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "delivery-app.fullname" . }}-smoke
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "delivery-app.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "delivery-app.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: smoke
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              for i in $(seq 1 30); do
+                if wget -q -O - "http://{{ include "delivery-app.fullname" . }}:80/version"; then
+                  echo
+                  echo "smoke: service answered on attempt $i"
+                  exit 0
+                fi
+                echo "smoke: attempt $i not ready"
+                sleep 2
+              done
+              echo "smoke: service never answered"
+              exit 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

@@ -1,0 +1,23 @@
+# Read twice: as ApplicationSet git-files parameters (hence `name`) and as the
+# Helm values file for this environment. Only the automation edits `image.tag`.
+# Production is pinned and never synced automatically: see the prod AppProject
+# and ApplicationSet in gitops/bootstrap/.
+name: delivery-app
+
+namespace:
+  create: true
+  name: delivery-prod
+
+config:
+  appEnv: prod
+  logLevel: warn
+
+replicaCount: 4
+
+image:
+  repository: localhost:5051/gitops-demo/delivery-app
+  tag: 0.1.0
+  pullPolicy: IfNotPresent
+
+hooks:
+  enabled: false

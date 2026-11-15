@@ -1,0 +1,134 @@
+name: release
+
+# On merge to main: derive the version from conventional commits, build, push,
+# tag, and hand the tag to gitops-image-bump.yml.
+#
+# The registry is pluggable. The default is a local/self-hosted registry as used
+# by the demo; setting the repository variable REGISTRY_KIND=ecr switches to the
+# documented Amazon ECR variant, which authenticates with GitHub OIDC and needs
+# no long-lived AWS keys.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "scripts/next-version.sh"
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  version:
+    name: derive version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.derive.outputs.version }}
+      release: ${{ steps.derive.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: derive
+        name: next-version
+        run: |
+          set -euo pipefail
+          VERSION="$(bash scripts/next-version.sh)"
+          CURRENT_TAG="$(git tag --list "v${VERSION}" | head -1)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [ -n "$CURRENT_TAG" ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "no releasable commits since v${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "releasing ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  publish-local:
+    name: push to registry
+    needs: version
+    if: needs.version.outputs.release == 'true' && vars.REGISTRY_KIND != 'ecr'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: ${{ vars.REGISTRY_URL }}   # e.g. localhost:5051 in the demo
+      IMAGE: ${{ vars.REGISTRY_URL }}/gitops-demo/delivery-app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to the registry
+        run: echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login "$REGISTRY" -u "${{ secrets.REGISTRY_USERNAME }}" --password-stdin
+      - name: Build and push
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.version.outputs.version }}"
+          docker build \
+            --build-arg VERSION="$VERSION" \
+            --build-arg COMMIT="${GITHUB_SHA::7}" \
+            --build-arg BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "${IMAGE}:${VERSION}" -t "${IMAGE}:sha-${GITHUB_SHA::7}" app
+          docker push "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:sha-${GITHUB_SHA::7}"
+          DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}")"
+          echo "digest=${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+          echo "DIGEST=${DIGEST}" >> "$GITHUB_ENV"
+      - name: Tag the release
+        run: |
+          set -euo pipefail
+          git tag -a "v${{ needs.version.outputs.version }}" -m "release ${{ needs.version.outputs.version }}"
+
+  # ECR variant. Enable with: repo variable REGISTRY_KIND=ecr plus
+  # AWS_ROLE_ARN, AWS_REGION and ECR_REPOSITORY. No AWS access keys are stored:
+  # the workflow assumes a role through GitHub's OIDC provider, and that role
+  # should only allow ecr:GetAuthorizationToken plus push/pull on this repo.
+  publish-ecr:
+    name: push to ECR (variant)
+    needs: version
+    if: needs.version.outputs.release == 'true' && vars.REGISTRY_KIND == 'ecr'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push to ECR
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.version.outputs.version }}"
+          IMAGE="${REGISTRY}/${REPOSITORY}"
+          docker build \
+            --build-arg VERSION="$VERSION" \
+            --build-arg COMMIT="${GITHUB_SHA::7}" \
+            -t "${IMAGE}:${VERSION}" app
+          docker push "${IMAGE}:${VERSION}"
+          echo "pushed ${IMAGE}:${VERSION} (tag the GitOps repo with this reference)"
+
+  notify:
+    name: notify
+    needs: [version, publish-local]
+    if: always() && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post to Slack-compatible webhook
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          VERSION: ${{ needs.version.outputs.version }}
+          RESULT: ${{ needs.publish-local.result }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SLACK_WEBHOOK_URL}" ]; then
+            echo "SLACK_WEBHOOK_URL not configured; skipping" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data "{\"text\":\"release ${VERSION}: ${RESULT}\"}" \
+            "${SLACK_WEBHOOK_URL}"

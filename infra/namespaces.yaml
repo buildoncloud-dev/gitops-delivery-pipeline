@@ -1,0 +1,9 @@
+# Namespace for the two pieces of delivery infrastructure that are not part of
+# the application: the local git server Argo CD reads from, and the mock Slack
+# receiver the notifications controller posts to.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gitops-system
+  labels:
+    pipeline: gitops-delivery

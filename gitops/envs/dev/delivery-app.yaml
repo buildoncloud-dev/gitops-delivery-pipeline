@@ -1,0 +1,21 @@
+# Read twice: as ApplicationSet git-files parameters (hence `name`) and as the
+# Helm values file for this environment. Only the automation edits `image.tag`.
+name: delivery-app
+
+namespace:
+  create: true
+  name: delivery-dev
+
+config:
+  appEnv: dev
+  logLevel: debug
+
+replicaCount: 2
+
+image:
+  repository: localhost:5051/gitops-demo/delivery-app
+  tag: 0.1.0
+  pullPolicy: IfNotPresent
+
+hooks:
+  enabled: true

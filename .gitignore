@@ -1,0 +1,13 @@
+# Runtime state, generated evidence, local clones -- never committed.
+artifacts/*
+!artifacts/.gitkeep
+reports/*
+!reports/.gitkeep
+
+# Local build output
+app/bin/
+*.test
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db

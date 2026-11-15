@@ -1,0 +1,60 @@
+# The kubeconfig humans get. Not cluster-admin-with-a-note: an explicit
+# allow-list of readable resource types, bound to a dedicated ServiceAccount.
+# `secrets` is deliberately absent -- read-only access to Secrets is still
+# credential access.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: human-readonly
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: gitops-delivery
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: human-readonly
+  labels:
+    app.kubernetes.io/part-of: gitops-delivery
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - services
+      - endpoints
+      - configmaps
+      - namespaces
+      - nodes
+      - events
+      - persistentvolumeclaims
+      - serviceaccounts
+      - replicationcontrollers
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications", "applicationsets", "appprojects"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: human-readonly
+  labels:
+    app.kubernetes.io/part-of: gitops-delivery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: human-readonly
+subjects:
+  - kind: ServiceAccount
+    name: human-readonly
+    namespace: kube-system

@@ -1,0 +1,39 @@
+# Defaults. Every environment overrides these from gitops/envs/<env>/<app>.yaml.
+nameOverride: delivery-app
+
+namespace:
+  create: true
+  name: delivery-dev
+
+image:
+  repository: localhost:5051/gitops-demo/delivery-app
+  # Pinned tag. Never "latest": the tag is the thing the automation bumps and
+  # the thing the audit trail correlates back to a commit and a digest.
+  tag: 0.1.0
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+config:
+  logLevel: info
+  appEnv: dev
+
+# Sync waves make ordering explicit instead of incidental. Namespace must exist
+# before anything namespaced, config before the workload that consumes it.
+syncWave:
+  namespace: "-2"
+  config: "0"
+  deployment: "1"
+
+hooks:
+  enabled: true
+  preSync: true
+  postSync: true
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi

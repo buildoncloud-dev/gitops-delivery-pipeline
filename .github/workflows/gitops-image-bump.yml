@@ -1,0 +1,79 @@
+name: gitops-image-bump
+
+# The half of GitOps that people forget: the deployment repository has to learn
+# about the new image. On a release tag this opens a pull request against the
+# GitOps repository. Nothing is deployed by this workflow; the PR is reviewed,
+# merged, and then Argo CD does the deploying.
+#
+# The local demo runs the same logic through scripts/gitops-bump.sh and records a
+# PR record instead of opening a real one (no GitHub access from the demo host).
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    name: open image bump PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository (for the bump script)
+        uses: actions/checkout@v4
+        with:
+          path: source
+
+      - name: Checkout the GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+
+      - name: Update the dev image tag
+        working-directory: gitops
+        env:
+          GITOPS_CLONE: ${{ github.workspace }}/gitops
+          APP_NAME: delivery-app
+          IMAGE_REPOSITORY: ${{ vars.REGISTRY_URL }}/gitops-demo/delivery-app
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION#v}"
+          bash ../source/scripts/gitops-bump.sh dev "${VERSION}"
+
+      - name: Open the pull request
+        id: pr
+        uses: peter-evans/create-pull-request@v6
+        with:
+          path: gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          branch: automation/image-bump-dev-${{ github.ref_name }}
+          base: main
+          title: "feat(deploy): delivery-app ${{ github.ref_name }} to dev"
+          commit-message: "feat(deploy): delivery-app ${{ github.ref_name }} to dev"
+          body: |
+            Automated image bump produced by `gitops-image-bump`.
+
+            * image: `${{ vars.REGISTRY_URL }}/gitops-demo/delivery-app:${{ github.ref_name }}`
+            * source tag: `${{ github.ref_name }}`
+            * environments: dev (promote to stage and prod by separate PRs)
+
+            Merge to let Argo CD reconcile dev. Production is never touched by
+            this workflow.
+          labels: |
+            gitops
+            automated
+          delete-branch: true
+
+      - name: Notify
+        if: env.SLACK_WEBHOOK_URL != ''
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data "{\"text\":\"GitOps bump PR opened: ${{ steps.pr.outputs.pull-request-url }}\"}" \
+            "${SLACK_WEBHOOK_URL}"

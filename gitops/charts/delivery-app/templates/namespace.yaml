@@ -1,0 +1,11 @@
+{{- if .Values.namespace.create }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace.name }}
+  labels:
+    {{- include "delivery-app.labels" . | nindent 4 }}
+    environment: {{ .Values.config.appEnv }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWave.namespace | quote }}
+{{- end }}

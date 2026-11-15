@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: stage
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+        revision: main
+        files:
+          - path: envs/stage/*.yaml
+  template:
+    metadata:
+      name: 'stage-{{.name}}'
+      labels:
+        environment: stage
+        pipeline: gitops-delivery
+      annotations:
+        notifications.argoproj.io/subscribe.on-sync-succeeded.mock-slack: ""
+        notifications.argoproj.io/subscribe.on-sync-failed.mock-slack: ""
+    spec:
+      project: stage
+      source:
+        repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+        targetRevision: main
+        path: charts/delivery-app
+        helm:
+          valueFiles:
+            - '../../envs/stage/{{.name}}.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: delivery-stage
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ApplyOutOfSyncOnly=true
+      revisionHistoryLimit: 20

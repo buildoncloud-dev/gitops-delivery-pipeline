@@ -1,0 +1,30 @@
+# The app of apps. Applied once, by a human or by CI, with kubectl. From then on
+# every object this repository describes is reconciled by Argo CD, and no other
+# kubectl apply is part of the delivery path.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    pipeline: gitops-delivery
+spec:
+  project: default
+  source:
+    repoURL: git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+    targetRevision: main
+    path: bootstrap
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+  revisionHistoryLimit: 20

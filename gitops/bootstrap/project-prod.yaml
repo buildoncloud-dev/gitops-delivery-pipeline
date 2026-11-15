@@ -1,0 +1,52 @@
+# Production project. Three independent guardrails live here:
+#   1. manual sync only -- the prod Application has no automated syncPolicy;
+#   2. a permanent deny sync window for *automated* syncs that still permits a
+#      human-triggered sync (manualSync: true), so a freeze cannot be bypassed
+#      by a controller but can be actioned by an on-call engineer;
+#   3. prod is not a valid destination for the dev/stage projects at all.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Production. Manual sync approval required; automated sync denied.
+  sourceRepos:
+    - git://git-server.gitops-system.svc.cluster.local:9418/gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: delivery-prod
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: batch
+      kind: Job
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+  syncWindows:
+    - kind: deny
+      schedule: "* * * * *"
+      duration: 24h
+      timeZone: UTC
+      applications:
+        - "*"
+      manualSync: true
+      clusters:
+        - "*"
+  orphanedResources:
+    warn: true

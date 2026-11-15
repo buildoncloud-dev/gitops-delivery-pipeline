@@ -1,0 +1,104 @@
+# Argo CD install values. The install itself is the only Helm release in the
+# cluster that is not reconciled by Argo CD -- it is the bootstrap layer.
+global:
+  domain: ""
+
+configs:
+  params:
+    # Demo runs behind a kubectl port-forward; no TLS termination in front of it.
+    server.insecure: "true"
+    # Short reconciliation so a drift or a git push is visible in seconds rather
+    # than the default three minutes. This is what makes the self-heal demo
+    # finish inside a reasonable test timeout.
+    timeout.reconciliation: 15s
+    timeout.reconciliation.jitter: 5s
+  cm:
+    url: http://localhost:8080
+    # Local accounts exist so RBAC can be proven end to end with the real CLI,
+    # instead of being asserted from a policy file that nobody evaluates.
+    accounts.sre: apiKey, login
+    accounts.dev: apiKey, login
+  rbac:
+    policy.default: role:readonly
+    policy.csv: |
+      # Developers: read everything, sync only dev and stage, never prod.
+      p, role:dev-viewer, applications, get, */*, allow
+      p, role:dev-viewer, applications, sync, dev/*, allow
+      p, role:dev-viewer, applications, sync, stage/*, allow
+      p, role:dev-viewer, applications, action/*, dev/*, allow
+      p, role:dev-viewer, applications, action/*, stage/*, allow
+      p, role:dev-viewer, logs, get, */*, allow
+      # SRE: everything, including the prod sync that constitutes the approval.
+      p, role:sre, applications, *, */*, allow
+      p, role:sre, applicationsets, get, */*, allow
+      p, role:sre, logs, get, */*, allow
+      p, role:sre, projects, get, *, allow
+      p, role:sre, clusters, get, *, allow
+      p, role:sre, repositories, get, *, allow
+      g, dev, role:dev-viewer
+      g, sre, role:sre
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: true
+  # Everything below lands in argocd-notifications-cm. The webhook points at the
+  # mock receiver deployed from infra/mock-slack.yaml; swapping in a real Slack
+  # incoming-webhook URL is a one-line change and needs no template edit.
+  notifiers:
+    service.webhook.mock-slack: |
+      url: http://mock-slack.gitops-system.svc.cluster.local:8080/webhook
+      headers:
+        - name: Content-Type
+          value: application/json
+    template.app-sync-succeeded: |
+      webhook:
+        mock-slack:
+          method: POST
+          body: |
+            {"text": "✅ Argo CD synced {{.app.metadata.name}} to revision {{.app.status.sync.revision}}", "attachments": [{"color": "good", "fields": [{"title": "Application", "value": "{{.app.metadata.name}}", "short": true}, {"title": "Project", "value": "{{.app.spec.project}}", "short": true}, {"title": "Namespace", "value": "{{.app.spec.destination.namespace}}", "short": true}, {"title": "Sync", "value": "{{.app.status.sync.status}}", "short": true}]}]}
+    template.app-sync-failed: |
+      webhook:
+        mock-slack:
+          method: POST
+          body: |
+            {"text": "❌ Argo CD sync FAILED for {{.app.metadata.name}} ({{.app.status.operationState.phase}})", "attachments": [{"color": "danger", "fields": [{"title": "Application", "value": "{{.app.metadata.name}}", "short": true}, {"title": "Message", "value": "{{.app.status.operationState.message}}", "short": false}]}]}
+    template.app-health-degraded: |
+      webhook:
+        mock-slack:
+          method: POST
+          body: |
+            {"text": "⚠️ Argo CD reports {{.app.metadata.name}} as {{.app.status.health.status}}", "attachments": [{"color": "warning", "fields": [{"title": "Application", "value": "{{.app.metadata.name}}", "short": true}]}]}
+
+server:
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+repoServer:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+applicationSet:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+
+redis:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
