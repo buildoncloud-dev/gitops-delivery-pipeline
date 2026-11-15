@@ -23,16 +23,34 @@ log "git tag before       : ${TAG_BEFORE}"
 log "live image before    : ${LIVE_BEFORE}"
 
 info "commit the prod promotion (this is the request for approval)"
+REVISION_BEFORE="$(git -C "$GITOPS_CLONE" rev-parse HEAD)"
 bash "$PROJECT_ROOT/scripts/gitops-bump.sh" prod "$VERSION" | tee -a "$CAPTURE_DIR/${CAPTURE}.txt"
 publish_gitops "feat(promote): ${APP_NAME} ${VERSION} to prod (requires approval)" \
   | tee -a "$CAPTURE_DIR/${CAPTURE}.txt"
+REVISION_AFTER="$(git -C "$GITOPS_CLONE" rev-parse HEAD)"
+if [ "$REVISION_BEFORE" = "$REVISION_AFTER" ]; then
+  LIVE_TAG_NOW="$(kube -n delivery-prod get deploy "$APP_NAME" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo none)"
+  case "$LIVE_TAG_NOW" in
+    *":${VERSION}")
+      warn "prod already runs ${VERSION} and git has no newer change; nothing to gate"
+      exit 0 ;;
+  esac
+fi
 REVISION="$(git -C "$GITOPS_CLONE" rev-parse HEAD)"
 record_change prod "$VERSION" "$REVISION" "promotion requested; awaiting manual approval"
 ok "gitops revision ${REVISION:0:8} carries the prod change"
 
-info "waiting out the reconciliation interval to prove nothing happens automatically"
-sleep 30
-SYNC_STATE="$(app_json "$APP" | jq -r '.status.sync.status')"
+info "prove nothing happens automatically (force a refresh, then wait for the verdict)"
+argocd_as admin app get "$APP" --refresh >/dev/null 2>&1 || true
+GATE_DEADLINE=$(( $(now_epoch) + 180 ))
+while :; do
+  SYNC_STATE="$(app_json "$APP" | jq -r '.status.sync.status')"
+  [ "$SYNC_STATE" = "OutOfSync" ] && break
+  if [ "$(now_epoch)" -ge "$GATE_DEADLINE" ]; then
+    break
+  fi
+  sleep 5
+done
 HEALTH_STATE="$(app_json "$APP" | jq -r '.status.health.status // "-"')"
 AUTO_SYNC="$(app_json "$APP" | jq -r 'if .spec.syncPolicy.automated then "enabled" else "absent" end')"
 LIVE_NOW="$(kube -n delivery-prod get deploy "$APP_NAME" \
@@ -51,7 +69,7 @@ ok "prod did not move: still ${LIVE_NOW}"
 
 info "attempt the change as a developer (expected: denied)"
 set +e
-DENY_OUTPUT="$(argocd_as dev app sync "$APP" --prune --yes --timeout 30 2>&1)"
+DENY_OUTPUT="$(argocd_as dev app sync "$APP" --prune --timeout 30 2>&1)"
 DENY_RC=$?
 set -e
 printf '%s\n' "$DENY_OUTPUT" | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" | sed 's/^/  /'

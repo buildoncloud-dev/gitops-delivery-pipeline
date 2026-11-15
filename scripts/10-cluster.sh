@@ -72,6 +72,10 @@ else
   ok "created cluster ${CLUSTER_NAME}"
 fi
 
+# The containerd mirror baked into the node points at this exact port; record it
+# so later runs reuse the registry the cluster was actually built for.
+printf '%s' "$REGISTRY_PORT" > "$ARTIFACT_DIR/cluster-registry-port"
+
 KUBE_CONTEXT="kind-${CLUSTER_NAME}"
 
 # Attach the registry to the cluster network so the containerd mirror endpoint

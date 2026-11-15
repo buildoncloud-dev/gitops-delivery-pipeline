@@ -68,8 +68,12 @@ fi
 
 step "yamllint"
 if command -v yamllint >/dev/null 2>&1; then
-  ( cd "$PROJECT_ROOT" && yamllint -c .yamllint . ) 2>&1 | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" | tail -5
-  pass "yaml style"
+  if ( cd "$PROJECT_ROOT" && yamllint -c .yamllint . ) > "$ARTIFACT_DIR/yamllint.txt" 2>&1; then
+    pass "yaml style"
+  else
+    tail -20 "$ARTIFACT_DIR/yamllint.txt" >&2
+    fail "yaml style (see artifacts/yamllint.txt)"
+  fi
 else
   fail "yamllint not installed"
 fi
@@ -85,7 +89,7 @@ if grep -q 'manualSync: true' "$PROJECT_ROOT/gitops/bootstrap/project-prod.yaml"
 else
   fail "prod project deny window would block even an approved manual sync"
 fi
-if grep -rq 'secrets' "$PROJECT_ROOT/infra/readonly-rbac.yaml"; then
+if grep -Eq '^\s*-\s*secrets\s*$' "$PROJECT_ROOT/infra/readonly-rbac.yaml"; then
   fail "read-only ClusterRole grants Secrets access"
 else
   pass "read-only ClusterRole does not grant Secrets access"

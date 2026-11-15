@@ -16,7 +16,7 @@ REVISION="$(git -C "$GITOPS_CLONE" rev-parse HEAD)"
 TAG="$(grep -E '^\s+tag:' "$GITOPS_CLONE/envs/prod/${APP_NAME}.yaml" | awk '{print $2}')"
 
 info "approval: ${ACTOR} syncs ${APP} to ${TAG} (${REVISION:0:8})"
-argocd_as "$ACTOR" app sync "$APP" --prune --yes --timeout 600 2>&1 \
+argocd_as "$ACTOR" app sync "$APP" --prune --timeout 600 2>&1 \
   | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" | tail -8
 
 wait_app_revision "$APP" "$REVISION" 600 || die "prod did not reach revision ${REVISION:0:8}"

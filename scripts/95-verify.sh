@@ -28,8 +28,8 @@ record() { # record <status> <description> <detail>
 info "environment applications"
 for env_name in dev stage prod; do
   app="${env_name}-${APP_NAME}"
-  state="$(app_json "$app" 2>/dev/null | jq -r '"\(.status.sync.status // "Unknown")/\(.status.health.status // "Unknown")"')"
-  if [ "$state" = "Synced/Healthy" ]; then
+  state="$(app_json "$app" 2>/dev/null | jq -r '[.status.sync.status // "Unknown", .status.health.status // "Unknown"] | join(":")')"
+  if [ "$state" = "Synced:Healthy" ]; then
     record PASS "${app} is Synced/Healthy" "$state"
   else
     record FAIL "${app} is Synced/Healthy" "$state"

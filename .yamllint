@@ -19,3 +19,6 @@ ignore: |
   artifacts/
   reports/
   .openclaw/
+  # Helm templates are not valid YAML until rendered; they are validated by
+  # kubeconform against the rendered output instead.
+  gitops/charts/delivery-app/templates/

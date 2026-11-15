@@ -10,6 +10,10 @@ require_cluster
 require_cmd helm kubectl argocd curl
 
 info "Argo CD chart ${ARGOCD_CHART_VERSION} into namespace ${ARGOCD_NS}"
+# Argo CD writes account entries back into argocd-cm, which conflicts with
+# Helm's server-side apply on the second run. Forcing the conflict keeps the
+# release declarative and reproducible.
+
 if ! helm repo list 2>/dev/null | grep -q '^argo'; then
   helm repo add argo https://argoproj.github.io/argo-helm >/dev/null
 fi
@@ -19,7 +23,7 @@ helm upgrade --install argocd argo/argo-cd \
   --version "$ARGOCD_CHART_VERSION" \
   --namespace "$ARGOCD_NS" --create-namespace \
   --values "$(winpath "$PROJECT_ROOT/argocd/values.yaml")" \
-  --wait --timeout 12m 2>&1 | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" | tail -5
+  --force-conflicts --wait --timeout 12m 2>&1 | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" | tail -5
 ok "helm release applied"
 
 info "waiting for control plane"

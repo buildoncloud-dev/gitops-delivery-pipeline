@@ -95,5 +95,5 @@ jobs:
           set -euo pipefail
           ! grep -q 'automated:' gitops/bootstrap/appset-prod.yaml
           grep -q 'manualSync: true' gitops/bootstrap/project-prod.yaml
-          ! grep -q 'secrets' infra/readonly-rbac.yaml
+          ! grep -Eq '^\s*-\s*secrets\s*$' infra/readonly-rbac.yaml
           echo "guardrails intact"

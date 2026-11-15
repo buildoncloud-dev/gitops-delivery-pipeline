@@ -48,13 +48,19 @@ ok "dev-${APP_NAME} Synced/Healthy"
 wait_app_synced "stage-${APP_NAME}" 420 || die "stage did not become Synced/Healthy"
 ok "stage-${APP_NAME} Synced/Healthy"
 
-info "prod must NOT have synced itself"
+info "prod must never be moved by automation"
+argocd_as admin app get "prod-${APP_NAME}" --refresh >/dev/null 2>&1 || true
 PROD_STATE="$(app_json "prod-${APP_NAME}" | jq -r '.status.sync.status')"
 PROD_HEALTH="$(app_json "prod-${APP_NAME}" | jq -r '.status.health.status // "Missing"')"
 PROD_AUTO="$(app_json "prod-${APP_NAME}" | jq -r '.spec.syncPolicy.automated // "none"')"
+# The durable invariant is structural plus historical, not "it looks out of sync
+# right now": on a rerun prod can legitimately be at the revision git declares.
+# What must never happen is an automated sync of prod, which Argo CD records in
+# the application history.
+PROD_AUTO_SYNCS="$(app_json "prod-${APP_NAME}" | jq -r '[.status.history[]? | select(.initiatedBy.automated == true)] | length')"
 [ "$PROD_AUTO" = "none" ] || die "prod has an automated sync policy -- guardrail broken"
-[ "$PROD_STATE" != "Synced" ] || die "prod synced itself -- the manual gate is broken"
-ok "prod-${APP_NAME} is ${PROD_STATE}/${PROD_HEALTH} with no automated sync policy (as designed)"
+[ "$PROD_AUTO_SYNCS" = "0" ] || die "prod has ${PROD_AUTO_SYNCS} automated sync(s) in its history -- the manual gate is broken"
+ok "prod-${APP_NAME} is ${PROD_STATE}/${PROD_HEALTH}, no automated sync policy, 0 automated syncs in history"
 
 {
   printf 'root: %s\n' "$(app_json root | jq -r '.status.sync.status')"

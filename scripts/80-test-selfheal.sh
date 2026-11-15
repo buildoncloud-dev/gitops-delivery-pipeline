@@ -20,8 +20,8 @@ DESIRED="$(kube -n "$NS" get deploy "$APP_NAME" -o jsonpath='{.spec.replicas}')"
 DRIFT=$(( DESIRED + 3 ))
 
 info "drift: kubectl scale ${APP_NAME} from ${DESIRED} to ${DRIFT} in ${NS}"
-DRIFTED_AT="$(now_iso)"
-START_EPOCH="$(now_epoch)"
+DRIFTED_AT="$(now_iso_ms)"
+START_MS="$(now_ms)"
 DRIFT_CMD="kubectl --context ${KUBE_CONTEXT} -n ${NS} scale deployment/${APP_NAME} --replicas=${DRIFT}"
 kube -n "$NS" scale "deployment/${APP_NAME}" --replicas="$DRIFT" 2>&1 \
   | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" | sed 's/^/  /'
@@ -29,8 +29,15 @@ kube -n "$NS" scale "deployment/${APP_NAME}" --replicas="$DRIFT" 2>&1 \
 IMMEDIATE="$(kube -n "$NS" get deploy "$APP_NAME" -o jsonpath='{.spec.replicas}')"
 log "replicas immediately after the manual change: ${IMMEDIATE}"
 if [ "$IMMEDIATE" != "$DRIFT" ]; then
-  warn "the drift was reverted before it could be observed at all"
+  # The controller can overwrite the change very quickly. Retry once so the
+  # evidence contains a drift that was really observed, not assumed.
+  warn "drift not observed on first read (${IMMEDIATE}); re-applying it once"
+  kube -n "$NS" scale "deployment/${APP_NAME}" --replicas="$DRIFT" >/dev/null 2>&1 || true
+  sleep 1
+  IMMEDIATE="$(kube -n "$NS" get deploy "$APP_NAME" -o jsonpath='{.spec.replicas}')"
+  log "replicas after the retry: ${IMMEDIATE}"
 fi
+[ "$IMMEDIATE" = "$DRIFT" ] || die "could not observe the drift (replicas=${IMMEDIATE}); self-heal is not proven"
 
 info "waiting for Argo CD self-heal (reconciliation interval is 15s)"
 REVERTED=false
@@ -43,8 +50,9 @@ while [ "$(now_epoch)" -lt "$DEADLINE" ]; do
   fi
   sleep 3
 done
-ELAPSED=$(( $(now_epoch) - START_EPOCH ))
-REVERTED_AT="$(now_iso)"
+ELAPSED_MS=$(( $(now_ms) - START_MS ))
+ELAPSED="$(printf '%d.%d' $(( ELAPSED_MS / 1000 )) $(( (ELAPSED_MS % 1000) / 100 )))"
+REVERTED_AT="$(now_iso_ms)"
 AFTER="$(kube -n "$NS" get deploy "$APP_NAME" -o jsonpath='{.spec.replicas}')"
 
 [ "$REVERTED" = true ] || die "self-heal did not restore replicas to ${DESIRED} (currently ${AFTER})"

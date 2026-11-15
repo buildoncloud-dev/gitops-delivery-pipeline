@@ -37,6 +37,11 @@ import os
 import sys
 from datetime import datetime
 
+# The trail contains emoji taken from notification text. On a Windows console
+# the default encoding is cp1252, which raises UnicodeEncodeError on print.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 audit_dir = sys.argv[1]
 
 

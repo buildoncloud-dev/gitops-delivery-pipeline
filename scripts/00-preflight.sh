@@ -37,29 +37,85 @@ sys.exit(0 if code != 0 else 1)
 PY
 }
 
-DEADLINE_OK=1
-PORT_REPORT=""
-for pair in "registry:${REGISTRY_PORT}" "argocd:${ARGOCD_PORT}" "mock-slack:${SLACK_PORT}"; do
-  name="${pair%%:*}"; port="${pair##*:}"
-  if port_is_free "$port"; then
-    PORT_REPORT+="$(printf '  %-12s port %s free' "$name" "$port")"$'\n'
-  else
-    # A stale port-forward from a previous run is expected and harmless; the
-    # scripts replace it. A foreign listener is not.
-    if [ "$name" = "argocd" ] && [ -f "$ARTIFACT_DIR/argocd-port-forward.pid" ]; then
-      PORT_REPORT+="$(printf '  %-12s port %s held by the previous port-forward (will be replaced)' "$name" "$port")"$'\n'
-    else
-      PORT_REPORT+="$(printf '  %-12s port %s IN USE' "$name" "$port")"$'\n'
-      DEADLINE_OK=0
+pick_free_port() { # pick_free_port <start> <attempts>
+  local base="$1" attempts="${2:-20}" candidate
+  for offset in $(seq 0 "$attempts"); do
+    candidate=$(( base + offset ))
+    if port_is_free "$candidate"; then
+      printf '%s' "$candidate"
+      return 0
     fi
-  fi
-done
-printf '%s' "$PORT_REPORT" | tee -a "$CAPTURE_DIR/${CAPTURE}.txt"
+  done
+  return 1
+}
 
-if [ "$DEADLINE_OK" -ne 1 ]; then
-  warn "one or more ports are in use; override with REGISTRY_PORT= / ARGOCD_PORT= / SLACK_PORT="
-  die "resolve the port conflict above and re-run"
+# The registry port is not free to choose after the cluster exists: the
+# containerd mirror baked into the node at creation time points at one specific
+# localhost port. Adopt whatever that cluster was built with.
+if [ -f "$ARTIFACT_DIR/cluster-registry-port" ]; then
+  RECORDED_REGISTRY_PORT="$(cat "$ARTIFACT_DIR/cluster-registry-port")"
+  if [ -n "$RECORDED_REGISTRY_PORT" ] && [ "$RECORDED_REGISTRY_PORT" != "$REGISTRY_PORT" ]; then
+    log "registry port adopted from the existing cluster: ${RECORDED_REGISTRY_PORT}"
+    REGISTRY_PORT="$RECORDED_REGISTRY_PORT"
+    export REGISTRY_PORT
+    REGISTRY_PREFIX="localhost:${REGISTRY_PORT}"
+    export REGISTRY_PREFIX
+    IMAGE_REPOSITORY="${REGISTRY_PREFIX}/${IMAGE_GROUP}/${APP_NAME}"
+    export IMAGE_REPOSITORY
+  fi
 fi
+
+# An already-running registry container publishes a port; use it rather than
+# starting a second registry on a different port.
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$REGISTRY_NAME"; then
+  PUBLISHED_REGISTRY_PORT="$(docker port "$REGISTRY_NAME" 5000/tcp 2>/dev/null | head -1 | sed 's/.*://')"
+  if [ -n "$PUBLISHED_REGISTRY_PORT" ] && [ "$PUBLISHED_REGISTRY_PORT" != "$REGISTRY_PORT" ]; then
+    log "registry port adopted from the running container: ${PUBLISHED_REGISTRY_PORT}"
+    REGISTRY_PORT="$PUBLISHED_REGISTRY_PORT"
+    export REGISTRY_PORT
+    REGISTRY_PREFIX="localhost:${REGISTRY_PORT}"
+    export REGISTRY_PREFIX
+    IMAGE_REPOSITORY="${REGISTRY_PREFIX}/${IMAGE_GROUP}/${APP_NAME}"
+    export IMAGE_REPOSITORY
+  fi
+fi
+
+# A port-forward left over from an earlier run is ours; clearing it is part of
+# starting cleanly. A foreign listener cannot be moved, so the port is changed.
+stop_argocd_forward
+stop_slack_forward
+
+USED_PORTS=""
+port_claimed() { case " $USED_PORTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+for entry in "registry:REGISTRY_PORT" "argocd:ARGOCD_PORT" "mock-slack:SLACK_PORT"; do
+  label="${entry%%:*}"; varname="${entry##*:}"
+  eval "current=\${$varname}"
+  if [ "$label" = "registry" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$REGISTRY_NAME"; then
+    printf '  %-12s port %s (served by container %s)\n' "$label" "$current" "$REGISTRY_NAME"
+    USED_PORTS="$USED_PORTS $current"
+    continue
+  fi
+  if port_is_free "$current" && ! port_claimed "$current"; then
+    printf '  %-12s port %s free\n' "$label" "$current"
+  else
+    reason="in use"
+    port_claimed "$current" && reason="already claimed earlier in this check"
+    replacement="$(pick_free_port $(( current + 1 )) 20)" \
+      || die "no free port near ${current} for ${label}"
+    while port_claimed "$replacement"; do
+      replacement=$(( replacement + 1 ))
+      port_is_free "$replacement" || replacement="$(pick_free_port $(( replacement + 1 )) 20)" \
+        || die "no free port for ${label}"
+    done
+    warn "${label} port ${current} is ${reason}; using ${replacement} instead"
+    eval "$varname=$replacement"
+    export "$varname"
+    current="$replacement"
+    printf '  %-12s port %s (auto-selected)\n' "$label" "$current"
+  fi
+  USED_PORTS="$USED_PORTS $current"
+done
 
 # Persist the chosen ports so every later script agrees with preflight.
 {
@@ -67,6 +123,9 @@ fi
   printf 'export ARGOCD_PORT=%s\n' "$ARGOCD_PORT"
   printf 'export SLACK_PORT=%s\n' "$SLACK_PORT"
 } > "$ARTIFACT_DIR/ports.env"
+printf '\n' >> "$CAPTURE_DIR/${CAPTURE}.txt"
+printf 'registry=%s argocd=%s slack=%s\n' "$REGISTRY_PORT" "$ARGOCD_PORT" "$SLACK_PORT" \
+  | tee -a "$CAPTURE_DIR/${CAPTURE}.txt"
 
 info "preflight: existing kind clusters"
 kind get clusters 2>/dev/null | sed 's/^/  /' | tee -a "$CAPTURE_DIR/${CAPTURE}.txt" || true

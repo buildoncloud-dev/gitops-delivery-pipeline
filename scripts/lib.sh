@@ -15,6 +15,12 @@
 
 set -euo pipefail
 
+# Note on Git Bash: it rewrites arguments that look like POSIX paths, which is
+# required for git.exe but corrupts values such as jq expressions containing
+# '/'. Disabling the conversion globally breaks git, so the affected expressions
+# are written without bare slashes (jq join(":") instead of "a/b"). Keep that in
+# mind when editing this file.
+
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PROJECT_ROOT
 
@@ -23,6 +29,13 @@ CAPTURE_DIR="${CAPTURE_DIR:-$PROJECT_ROOT/reports}"
 AUDIT_DIR="$ARTIFACT_DIR/audit"
 export ARTIFACT_DIR CAPTURE_DIR AUDIT_DIR
 mkdir -p "$ARTIFACT_DIR" "$CAPTURE_DIR" "$AUDIT_DIR" "$ARTIFACT_DIR/work" "$ARTIFACT_DIR/tokens"
+
+# Ports chosen by preflight are persisted so every later script agrees with the
+# choice instead of silently falling back to a default that is already taken.
+if [ -f "$ARTIFACT_DIR/ports.env" ]; then
+  # shellcheck disable=SC1091
+  . "$ARTIFACT_DIR/ports.env"
+fi
 
 # Tools installed per-user on this workstation are not always on PATH.
 for extra in "$HOME/go/bin" "$HOME/bin"; do
@@ -115,6 +128,10 @@ capture_note() { # capture_note <stable-name> <text>
 write_json() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" | jq . > "$1"; }
 now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 now_epoch() { date +%s; }
+# Self-heal can complete inside one second, so the evidence keeps milliseconds.
+now_ms() { python -c 'import time; print(int(time.time() * 1000))'; }
+now_iso_ms() { python -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc)
+  .isoformat(timespec="milliseconds").replace("+00:00", "Z"))'; }
 
 # --- kubernetes -------------------------------------------------------------------
 kube() { kubectl --context "$KUBE_CONTEXT" "$@"; }
@@ -123,7 +140,12 @@ cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; }
 
 require_cluster() {
   cluster_exists || die "cluster ${CLUSTER_NAME} does not exist -- run 'make cluster'"
-  kube get --raw='/readyz' >/dev/null 2>&1 || die "cluster ${CLUSTER_NAME} is not reachable"
+  # A freshly created kind cluster can answer a few seconds before the API
+  # server settles, so retry. Note: this probes with a resources query, not
+  # 'get --raw=/readyz' -- Git Bash rewrites a leading-slash argument into a
+  # Windows path, which turns the request into a 404.
+  wait_for 60 "the ${CLUSTER_NAME} API server to answer" \
+    kube get nodes --request-timeout=5s || die "cluster ${CLUSTER_NAME} is not reachable"
 }
 
 wait_for() { # wait_for <timeout-s> <description> <command...>
@@ -222,8 +244,8 @@ wait_app_synced() { # wait_app_synced <app> [timeout]
   local deadline=$(( $(now_epoch) + timeout ))
   while :; do
     state="$(argocd_as admin app get "$app" -o json 2>/dev/null \
-      | jq -r '"\(.status.sync.status // "Unknown")/\(.status.health.status // "Unknown")"')"
-    [ "$state" = "Synced/Healthy" ] && return 0
+      | jq -r '[.status.sync.status // "Unknown", .status.health.status // "Unknown"] | join(":")')"
+    [ "$state" = "Synced:Healthy" ] && return 0
     if [ "$(now_epoch)" -ge "$deadline" ]; then
       warn "application ${app} still at ${state}"
       return 1
@@ -238,9 +260,9 @@ wait_app_revision() { # wait_app_revision <app> <revision-prefix> [timeout]
   local app="$1" want="$2" timeout="${3:-360}" state rev
   local deadline=$(( $(now_epoch) + timeout ))
   while :; do
-    state="$(app_json "$app" | jq -r '"\(.status.sync.status // "Unknown")/\(.status.health.status // "Unknown")"')"
+    state="$(app_json "$app" | jq -r '[.status.sync.status // "Unknown", .status.health.status // "Unknown"] | join(":")')"
     rev="$(app_json "$app" | jq -r '.status.sync.revision // ""')"
-    if [ "$state" = "Synced/Healthy" ] && [ "${rev:0:${#want}}" = "$want" ]; then
+    if [ "$state" = "Synced:Healthy" ] && [ "${rev:0:${#want}}" = "$want" ]; then
       return 0
     fi
     if [ "$(now_epoch)" -ge "$deadline" ]; then
