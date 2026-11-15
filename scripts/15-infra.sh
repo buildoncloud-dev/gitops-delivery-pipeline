@@ -20,13 +20,16 @@ build_and_push() { # build_and_push <image> <context-dir>
 }
 
 info "infrastructure images"
-build_and_push "${REGISTRY_PREFIX}/${IMAGE_GROUP}/git-server:1.0.0" "$PROJECT_ROOT/infra/git-server"
-build_and_push "${REGISTRY_PREFIX}/${IMAGE_GROUP}/mock-slack:1.0.0" "$PROJECT_ROOT/infra/mock-slack"
+build_and_push "${REGISTRY_PREFIX}/${IMAGE_GROUP}/git-server:1.0.1" "$PROJECT_ROOT/infra/git-server"
+build_and_push "${REGISTRY_PREFIX}/${IMAGE_GROUP}/mock-slack:1.0.1" "$PROJECT_ROOT/infra/mock-slack"
 
 info "infrastructure workloads"
 kube apply -f "$(winpath "$PROJECT_ROOT/infra/namespaces.yaml")" >/dev/null
 kube apply -f "$(winpath "$PROJECT_ROOT/infra/git-server.yaml")" >/dev/null
 kube apply -f "$(winpath "$PROJECT_ROOT/infra/mock-slack.yaml")" >/dev/null
+# A rebuilt image under an existing tag is invisible to kubelet when the pod
+# template did not change, so ask for a rolling restart on every apply.
+kube -n "$GITOPS_SYSTEM_NS" rollout restart deploy/git-server deploy/mock-slack >/dev/null
 ok "applied namespace, git-server and mock-slack"
 
 kube -n "$GITOPS_SYSTEM_NS" rollout status deploy/git-server --timeout=180s >/dev/null \
@@ -35,11 +38,16 @@ kube -n "$GITOPS_SYSTEM_NS" rollout status deploy/mock-slack --timeout=180s >/de
   || die "mock-slack did not become ready"
 ok "both infrastructure deployments are ready"
 
-# The receiver must be able to persist an event before anything depends on it.
-kube -n "$GITOPS_SYSTEM_NS" run mock-slack-selftest --rm -i --restart=Never \
-  --image "${REGISTRY_PREFIX}/${IMAGE_GROUP}/mock-slack:1.0.0" --quiet -- \
-  python -c "import urllib.request;print(urllib.request.urlopen('http://mock-slack:8080/healthz').status)" \
-  2>/dev/null | grep -q 200 || warn "mock-slack self-test did not return 200 (continuing)"
+# The receiver must be able to answer before anything depends on it.
+MOCK_SLACK_POD="$(kube -n "$GITOPS_SYSTEM_NS" get pod -l app.kubernetes.io/name=mock-slack \
+  -o jsonpath='{.items[0].metadata.name}')"
+SELFTEST="$(kube -n "$GITOPS_SYSTEM_NS" exec "$MOCK_SLACK_POD" -- \
+  python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8080/healthz').status)" \
+  2>/dev/null || true)"
+case "$SELFTEST" in
+  *200*) ok "mock-slack answers /healthz" ;;
+  *) warn "mock-slack self-test did not return 200 (continuing)" ;;
+esac
 
 info "bare GitOps repository"
 mkdir -p "$(dirname "$GITOPS_BARE_REPO")"

@@ -22,8 +22,8 @@ spec:
     spec:
       containers:
         - name: mock-slack
-          image: localhost:5051/gitops-demo/mock-slack:1.0.0
-          imagePullPolicy: IfNotPresent
+          image: localhost:5051/gitops-demo/mock-slack:1.0.1
+          imagePullPolicy: Always
           env:
             - name: EVENTS_DIR
               value: /srv/slack

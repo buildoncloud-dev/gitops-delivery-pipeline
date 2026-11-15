@@ -22,8 +22,10 @@ spec:
     spec:
       containers:
         - name: git-server
-          image: localhost:5051/gitops-demo/git-server:1.0.0
-          imagePullPolicy: IfNotPresent
+          image: localhost:5051/gitops-demo/git-server:1.0.1
+          # Always: the tag is stable across rebuilds, and a stale cached layer of
+          # this image is indistinguishable from the fixed one.
+          imagePullPolicy: Always
           ports:
             - name: git
               containerPort: 9418
