@@ -7,13 +7,13 @@ configs:
   params:
     # Demo runs behind a kubectl port-forward; no TLS termination in front of it.
     server.insecure: "true"
-    # Short reconciliation so a drift or a git push is visible in seconds rather
-    # than the default three minutes. This is what makes the self-heal demo
-    # finish inside a reasonable test timeout.
-    timeout.reconciliation: 15s
-    timeout.reconciliation.jitter: 5s
   cm:
     url: http://localhost:8080
+    # Short reconciliation so a git push or a kubectl drift is visible in
+    # seconds instead of minutes. These keys live in argocd-cm; putting them
+    # under configs.params silently has no effect.
+    timeout.reconciliation: 15s
+    timeout.reconciliation.jitter: 5s
     # Local accounts exist so RBAC can be proven end to end with the real CLI,
     # instead of being asserted from a policy file that nobody evaluates.
     accounts.sre: apiKey, login
@@ -52,6 +52,18 @@ notifications:
       headers:
         - name: Content-Type
           value: application/json
+    # The chart ships services and templates but no trigger catalog, so without
+    # these the controller logs "trigger 'on-sync-succeeded' is not configured"
+    # and silently delivers nothing.
+    trigger.on-sync-succeeded: |
+      - when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'
+        send: [app-sync-succeeded]
+    trigger.on-sync-failed: |
+      - when: app.status.operationState.phase in ['Error', 'Failed']
+        send: [app-sync-failed]
+    trigger.on-health-degraded: |
+      - when: app.status.health.status == 'Degraded'
+        send: [app-health-degraded]
     template.app-sync-succeeded: |
       webhook:
         mock-slack:
