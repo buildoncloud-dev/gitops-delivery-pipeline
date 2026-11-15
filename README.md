@@ -14,6 +14,16 @@ make ci     # static checks: tests, lint, manifest validation, guardrail invaria
 make demo   # the whole story, end to end, ending with the audit trail
 ```
 
+Ports 5051/8080/8081 are defaults. `make preflight` probes them, records whatever
+it actually chose in `artifacts/ports.env`, and every later script adopts that
+choice -- so a busy port changes one number instead of failing the run. After a
+run, `artifacts/ports.env` tells you where Argo CD and the mock receiver are.
+
+`gitops/envs/*.yaml` in this repository is the **seed** for the GitOps
+repository: after `make infra` seeds `artifacts/git-server/gitops.git`, that
+repository owns its history and the automation commits to it. Editing the seed
+files later does not retroactively change a seeded repository.
+
 ---
 
 ## Architecture
@@ -83,6 +93,36 @@ puts it back.
 
 Each script is independently runnable through its `make` target; `make demo`
 only sequences them.
+
+---
+
+## Observed results on this machine
+
+Recorded by `make demo` (Windows 11, Docker Desktop, kind v1.30, Argo CD v3.6.1,
+chart 10.18.0). Full transcript: `reports/demo-final.log`.
+
+| Phase | Observed |
+|---|---|
+| whole run | 12 phases, **183 s**, exit 0 |
+| cluster | kind `gitops-delivery` (v1.31.4), registry `localhost:5051` |
+| Argo CD | installed, `dev` + `sre` accounts authenticated, read-only RBAC published |
+| release 1 | version `0.1.3` derived from tags, image pushed, digest recorded |
+| bootstrap | root Synced, three Applications generated, dev+stage auto-synced |
+| prod invariant | no automated sync policy, **0 automated syncs in history** |
+| baseline approval | `sre` synced prod to `0.1.3` |
+| release 2 | `0.1.4` built and tagged (patch bump) |
+| dev deploy | git commit `94c9810` -> dev Synced/Healthy, `/version` reports `0.1.4` |
+| stage promote | git commit `83a8923` -> stage Synced/Healthy, `/version` reports `0.1.4` |
+| prod gate | commit `0e9b785`, prod stayed on `0.1.3`, developer sync denied: `PermissionDenied ... applications, sync, prod/prod-delivery-app, sub: dev` |
+| prod approval | `sre` synced prod to `0.1.4`, approval recorded |
+| self-heal | `kubectl scale --replicas=5` reverted to git's `2` in **0.5 s** (ms timestamps in evidence) |
+| access control | read-only kubeconfig denied delete/scale/secrets; argocd RBAC matrix 0 unexpected results |
+| notifications | 45+ events stored; **10** delivered by Argo CD's own controller |
+| verification | **15/15 checks passed** |
+
+Evidence: `artifacts/audit/trail.md`, `artifacts/audit/trail.jsonl`,
+`artifacts/audit/selfheal.json`, `artifacts/audit/rbac/*.json`,
+`artifacts/run.env`, `reports/*.txt`.
 
 ---
 
