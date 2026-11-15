@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Fixtures for the version derivation. Each case builds a throwaway repository
-# in artifacts/work (no network, no cleanup needed beyond reuse of the path) and
-# asserts what the shared script returns.
+# and asserts what the shared script returns. Runs are independent: the work
+# directory is unique per invocation, so a second run cannot inherit tags or
+# commits from the first.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SEMVER="$ROOT/scripts/next-version.sh"
-WORK="${ARTIFACT_DIR:-$ROOT/artifacts}/work/semver-fixtures"
+WORK="${ARTIFACT_DIR:-$ROOT/artifacts}/work/semver-fixtures-$$"
 mkdir -p "$WORK"
-PASS=0
-FAIL=0
+OK_COUNT=0
+FAIL_COUNT=0
 
 fresh_repo() { # fresh_repo <name>
   local dir="$WORK/$1"
@@ -19,19 +20,17 @@ fresh_repo() { # fresh_repo <name>
   printf '%s' "$dir"
 }
 
-commit() { # commit <dir> <message>
+commit() { # commit <dir> <message>  -- empty commits keep fixtures repeatable
   local dir="$1" msg="$2"
-  printf '%s\n' "$msg" > "$dir/README.md"
-  git -C "$dir" add README.md
-  git -C "$dir" commit -q -m "$msg"
+  git -C "$dir" commit -q --allow-empty -m "$msg"
 }
 
 expect() { # expect <description> <expected> <actual>
   if [ "$2" = "$3" ]; then
-    PASS=$((PASS + 1))
+    OK_COUNT=$((OK_COUNT + 1))
     printf '  ok   %-52s %s\n' "$1" "$3"
   else
-    FAIL=$((FAIL + 1))
+    FAIL_COUNT=$((FAIL_COUNT + 1))
     printf '  FAIL %-52s expected %s, got %s\n' "$1" "$2" "$3"
   fi
 }
@@ -79,5 +78,5 @@ expect "forced minor from 1.2.3" "1.3.0" "$version"
 version="$(NEXT_VERSION_REPO="$repo" bash "$SEMVER" --bump patch)"
 expect "forced patch from 1.2.3" "1.2.4" "$version"
 
-printf 'semver fixtures: %s passed, %s failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+printf 'semver fixtures: %s passed, %s failed\n' "$OK_COUNT" "$FAIL_COUNT"
+[ "$FAIL_COUNT" -eq 0 ]
